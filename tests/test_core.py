@@ -163,7 +163,8 @@ class EventWindowTests(unittest.TestCase):
         return Controller(build_config(opts), ha, TZ)
 
     def test_events_overrule_schedule(self):
-        ev = [{"title": "Zwemles", "when": "mon", "start": "14:00", "end": "15:00", "leave_before": 45}]
+        ev = [{"title": "Zwemles", "when": "mon", "start": "14:00", "end": "15:00", "leave_before": 45,
+               "countdown": False}]
         sched = [{"days": "mon-fri", "start": "07:00", "end": "08:30"}]
         c = self._ctrl(schedule=sched, events=ev)
         at = lambda h, m: datetime(2026, 11, 16, h, m, tzinfo=TZ)  # noqa: E731  monday
@@ -175,6 +176,11 @@ class EventWindowTests(unittest.TestCase):
         self.assertEqual(c.event_window(at(13, 0)), "Zwemles")
         # tuesday: no event
         self.assertEqual(c.desired(datetime(2026, 11, 17, 13, 0, tzinfo=TZ)), (False, ""))
+        # a countdown ring longer than the prep time switches the planner on at the start of the ring
+        ev[0].update(countdown=True, countdown_minutes=60)                    # ring 12:15-13:15
+        c = self._ctrl(schedule=sched, events=ev)
+        self.assertEqual(c.desired(at(12, 14)), (False, ""))
+        self.assertEqual(c.desired(at(12, 15)), (True, "event"))
 
     def test_simulated_test_time(self):
         from unittest import mock
@@ -242,38 +248,54 @@ class SlotAndHiddenTests(unittest.TestCase):
         ctx, _ = self._render(datetime(2026, 11, 14, 8, 2, tzinfo=TZ), clock_slots=slot)  # saturday
         self.assertEqual([s.start.date().weekday() for s in ctx.slots], [])  # sat: none, sun: none
 
-    def test_clock_slots_become_countdown_events(self):
+    def test_old_formats_are_migrated(self):
         from app.config import migrate_options
 
         old = {"clock_slots": [{"label": "Naar school", "days": "mon-fri", "start": "08:00", "end": "08:30",
-                                "icon": "mdi:school"}], "events": [{"title": "Zwemles", "when": "mon"}]}
+                                "icon": "mdi:school"}],
+               "events": [{"title": "Zwemles", "when": "mon"},
+                          {"title": "Gym", "when": "tue", "start": "08:10", "end": "08:25", "show": "list,countdown"},
+                          {"title": "Zwemdag", "when": "wed", "start": "14:00", "leave_before": 45}]}
         new = migrate_options(old)
         self.assertEqual(new["clock_slots"], [])
-        self.assertEqual(new["events"][1], {"title": "Naar school", "when": "mon-fri", "start": "08:00",
-                                            "end": "08:30", "icon": "mdi:school", "color": "#e0453a",
-                                            "show": "countdown"})
+        ev = {e["title"]: e for e in new["events"]}
+        self.assertEqual(ev["Zwemles"], {"title": "Zwemles", "when": "mon"})                    # untouched
+        # old slot 08:00-08:30 = counting down to 08:30 -> start 08:30 with a 30 minute ring, only on the clock
+        self.assertEqual(ev["Naar school"], {"title": "Naar school", "when": "mon-fri", "start": "08:30",
+                                             "icon": "mdi:school", "color": "#e0453a", "show": "",
+                                             "countdown": True, "countdown_minutes": 30})
+        self.assertEqual((ev["Gym"]["start"], ev["Gym"]["countdown_minutes"], ev["Gym"]["show"]), ("08:25", 15, "list"))
+        # leave_before used to draw a ring from leaving until the start: same length, now ending at leaving
+        self.assertEqual((ev["Zwemdag"]["countdown"], ev["Zwemdag"]["countdown_minutes"]), (True, 45))
         self.assertEqual(migrate_options(new), new)  # nothing left to move
         cfg = cfg_with(**old)
-        self.assertEqual([r.show for r in cfg.events], [frozenset({"list", "week"}), frozenset({"countdown"})])
+        self.assertEqual([r.show for r in cfg.events if r.title == "Naar school"], [frozenset()])
 
-    def test_show_options(self):
+    def test_countdown_ring_ends_at_leave_time_or_start(self):
         from app.config import build_config
 
         events = [
-            {"title": "School", "when": "mon", "start": "08:00", "end": "08:30", "show": "countdown"},
-            {"title": "Gym", "when": "mon", "icon": "mdi:basketball", "show": "list,countdown", "start": "08:10"},
-            {"title": "Oma", "when": "mon", "icon": "mdi:account", "show": "week"},
+            {"title": "School", "when": "mon", "icon": "mdi:school", "start": "08:30", "end": "14:00",
+             "leave_before": 10, "countdown": True, "countdown_minutes": 20, "show": ""},
+            {"title": "Gym", "when": "mon", "icon": "mdi:basketball", "start": "09:00", "countdown": True},
+            {"title": "Oma", "when": "mon", "icon": "mdi:account", "start": "10:00", "show": "week"},
             {"title": "Fruit", "when": "mon", "icon": "mdi:food-apple"},
         ]
         ctx, _ = self._render(datetime(2026, 11, 16, 7, 45, tzinfo=TZ), events=events, holidays_country="")
         from app.render.modules import EventsModule
-        self.assertEqual([e.title for e in EventsModule()._visible(ctx)], ["Fruit", "Gym"])
-        self.assertEqual({s.title for s in ctx.slots if s.day == date(2026, 11, 16)}, {"School", "Gym"})
-        self.assertEqual(sorted(i for i, _c in ctx.week_icons[0]), ["mdi:account", "mdi:food-apple"])
-        gym = next(s for s in ctx.slots if s.title == "Gym")
-        self.assertEqual(gym.end, gym.start)  # countdown without end: counts down to the start
+        self.assertEqual([e.title for e in EventsModule()._visible(ctx)], ["Fruit", "Gym"])  # School: show ""
+        self.assertEqual(sorted(i for i, _c in ctx.week_icons[0]), ["mdi:account", "mdi:basketball", "mdi:food-apple"])
+        today = {s.ref.title: s for s in ctx.slots if s.day == date(2026, 11, 16)}
+        self.assertEqual(set(today), {"School", "Gym"})                       # Oma: no ring
+        school, gym = today["School"], today["Gym"]
+        self.assertEqual((school.start.time(), school.end.time()), (time(8, 0), time(8, 20)))   # leave 08:20
+        self.assertEqual(school.title, "School: vertrekken")
+        self.assertEqual((gym.start.time(), gym.end.time()), (time(8, 30), time(9, 0)))        # default 30, start
+        self.assertEqual(gym.title, "Gym")
         with self.assertRaises(ValueError):
             build_config({"events": [{"title": "X", "when": "mon", "show": "clock"}]}, strict=True)
+        with self.assertRaises(ValueError):
+            build_config({"events": [{"title": "X", "when": "mon", "countdown_minutes": 90}]}, strict=True)
 
     def test_countdown_band_only_paints_the_real_range(self):
         from app.events import Event
@@ -299,21 +321,21 @@ class SlotAndHiddenTests(unittest.TestCase):
         for hm in ((7, 0), (8, 2), (8, 15), (8, 20), (8, 30), (23, 50)):
             self._render(datetime(2026, 11, 16, *hm, tzinfo=TZ), clock_slots=slot)
 
-    def test_minute_mode_uses_24h_hour(self):
+    def test_band_visible_uses_24h_time(self):
         from app.render.modules import ClockModule
         from app.events import Event
 
         clock = ClockModule()
-        slot = Event("Naar school", date(2026, 11, 16), start=datetime(2026, 11, 16, 8, 15, tzinfo=TZ),
-                     end=datetime(2026, 11, 16, 8, 25, tzinfo=TZ))
+        ring = Event("Naar school", date(2026, 11, 16), start=datetime(2026, 11, 16, 8, 15, tzinfo=TZ),
+                     end=datetime(2026, 11, 16, 8, 25, tzinfo=TZ), source="slot")
         at = lambda h, m: datetime(2026, 11, 16, h, m, tzinfo=TZ)  # noqa: E731
-        self.assertFalse(clock._minute_mode(slot, at(7, 59)))
-        self.assertTrue(clock._minute_mode(slot, at(8, 0)))
-        self.assertTrue(clock._minute_mode(slot, at(8, 24)))
-        self.assertFalse(clock._minute_mode(slot, at(8, 25)))
-        self.assertFalse(clock._minute_mode(slot, at(20, 15)))  # PM, not the 08:xx hour
-        self.assertTrue(clock._in_half(slot, at(6, 0)))
-        self.assertFalse(clock._in_half(slot, at(20, 0)))
+        self.assertFalse(clock._band_visible(ring, at(7, 24)))   # 60 minutes before the deadline (08:25)
+        self.assertTrue(clock._band_visible(ring, at(7, 25)))
+        self.assertTrue(clock._band_visible(ring, at(8, 24)))
+        self.assertFalse(clock._band_visible(ring, at(8, 25)))
+        self.assertFalse(clock._band_visible(ring, at(20, 15)))  # PM, not the 08:xx hour
+        self.assertTrue(clock._in_half(ring, at(6, 0)))
+        self.assertFalse(clock._in_half(ring, at(20, 0)))
 
     def test_week_strip_shows_upcoming_days(self):
         cfg_events = [{"title": "Gym", "when": "thu", "icon": "mdi:basketball"}]
@@ -385,19 +407,20 @@ class SlotAndHiddenTests(unittest.TestCase):
                 {"title": "Zwemles", "when": "mon", "start": "14:00", "end": "15:00", "leave_before": 45},
                 {"title": "Lunch", "when": "mon", "start": "12:10", "end": "12:40", "leave_before": 30}])
 
-    def test_leave_before_minute_band_and_label(self):
-        events = [{"title": "Zwemles", "when": "mon", "start": "14:00", "end": "15:00", "leave_before": 45}]
-        ctx, _ = self._render(datetime(2026, 11, 16, 13, 30, tzinfo=TZ), events=events, clock_slots=[])
-        leave = [s for s in ctx.slots if s.source == "leave"]
-        self.assertEqual(len(leave), 1)
-        self.assertEqual((leave[0].start.hour, leave[0].start.minute, leave[0].end.hour), (13, 15, 14))
-        self.assertEqual(leave[0].title, "Zwemles: vertrekken")
-        from app.render.modules import ClockModule
-
-        clock = ClockModule()
-        self.assertTrue(clock._minute_mode(leave[0], datetime(2026, 11, 16, 13, 30, tzinfo=TZ)))
-        self.assertFalse(clock._minute_mode(leave[0], datetime(2026, 11, 16, 12, 30, tzinfo=TZ)))
-        self.assertFalse(clock._minute_mode(leave[0], datetime(2026, 11, 16, 14, 0, tzinfo=TZ)))
+    def test_leave_before_ring_and_label(self):
+        events = [{"title": "Zwemles", "when": "mon", "start": "14:00", "end": "15:00", "leave_before": 45,
+                   "countdown": True, "countdown_minutes": 30}]
+        ctx, _ = self._render(datetime(2026, 11, 16, 13, 0, tzinfo=TZ), events=events, clock_slots=[])
+        self.assertEqual(len(ctx.slots), 1)
+        ring = ctx.slots[0]
+        self.assertEqual((ring.start.time(), ring.end.time()), (time(12, 45), time(13, 15)))  # ends at leaving
+        self.assertEqual(ring.title, "Zwemles: vertrekken")
+        self.assertIs(ring.ref, ctx.events[0])
+        # without the countdown setting: leave time only, no ring
+        events[0]["countdown"] = False
+        ctx, _ = self._render(datetime(2026, 11, 16, 13, 0, tzinfo=TZ), events=events, clock_slots=[])
+        self.assertEqual(ctx.slots, [])
+        self.assertEqual(ctx.events[0].leave.time(), time(13, 15))
 
     def test_textured_themes(self):
         from app.render.canvas import THEMES, contrast
@@ -417,26 +440,26 @@ class SlotAndHiddenTests(unittest.TestCase):
             ctx, _ = self._render(datetime(2026, 11, 15, 8, 5, tzinfo=TZ), theme=theme)
             self.assertGreaterEqual(contrast(day_color(ctx, 6), THEMES[theme]["bg"]), 1.6)
 
-    def test_leave_event_drawn_once(self):
-        """During the hour of leaving the event is on the minute band only, not also on the hour ring."""
+    def test_event_drawn_once(self):
+        """While its countdown band is on the clock the event is not also on the hour ring."""
         from unittest import mock
 
         from app.render.modules import ClockModule
 
-        events = [{"title": "TEST", "when": "sun", "start": "23:35", "leave_before": 20}]
+        events = [{"title": "TEST", "when": "sun", "start": "23:35", "leave_before": 20, "countdown": True,
+                   "countdown_minutes": 20}]                                 # ring 22:55-23:15
         drawn = []
         orig = ClockModule._hour_arcs
-        with mock.patch.object(ClockModule, "_hour_arcs", lambda self, d, cx, cy, r, o, items, ctx:
-                               (drawn.append([i.title for i in items]), orig(self, d, cx, cy, r, o, items, ctx))):
-            ctx, _ = self._render(datetime(2026, 11, 15, 23, 6, tzinfo=TZ), events=events, clock_slots=[])
-        self.assertEqual(drawn, [])  # nothing left for the hour ring
-        leave = [s for s in ctx.slots if s.source == "leave"][0]
-        self.assertIs(leave.ref, ctx.events[0])
-        drawn.clear()
-        with mock.patch.object(ClockModule, "_hour_arcs", lambda self, d, cx, cy, r, o, items, ctx:
-                               (drawn.append([i.title for i in items]), orig(self, d, cx, cy, r, o, items, ctx))):
-            self._render(datetime(2026, 11, 15, 22, 40, tzinfo=TZ), events=events, clock_slots=[])
-        self.assertEqual(drawn, [["TEST"]])  # before that hour: on the hour ring
+
+        def render(h, m):
+            drawn.clear()
+            with mock.patch.object(ClockModule, "_hour_arcs", lambda self, d, cx, cy, r, o, items, ctx:
+                                   (drawn.append([i.title for i in items]), orig(self, d, cx, cy, r, o, items, ctx))):
+                return self._render(datetime(2026, 11, 15, h, m, tzinfo=TZ), events=events, clock_slots=[])[0]
+        render(23, 6)
+        self.assertEqual(drawn, [])            # counting down: only the band
+        render(23, 20)
+        self.assertEqual(drawn, [["TEST"]])    # after leaving: the event itself on the hour ring
 
     def test_time_left_colours(self):
         from app.render.canvas import hex_to_rgb
@@ -460,7 +483,6 @@ class SlotAndHiddenTests(unittest.TestCase):
         at = lambda h, m: datetime(2026, 11, 16, h, m, tzinfo=TZ)  # noqa: E731
         voetbal = Event("Voetbal", date(2026, 11, 16), start=at(17, 0), end=at(18, 0))
         zwem = Event("Zwemles", date(2026, 11, 16), start=at(14, 0), end=at(15, 0), leave=at(13, 15))
-        slot = Event("School", date(2026, 11, 16), start=at(8, 0), end=at(8, 30), source="slot")
         ctx, _ = self._render(at(15, 59))
         self.assertFalse(clock._soon(voetbal, ctx))           # 61 min before
         ctx.now = at(16, 0)
@@ -471,16 +493,6 @@ class SlotAndHiddenTests(unittest.TestCase):
         self.assertFalse(clock._soon(zwem, ctx))
         ctx.now = at(13, 0)                                    # always 60 minutes before the start
         self.assertTrue(clock._soon(zwem, ctx))
-        ctx.now = at(7, 29)                                    # slot: 60 minutes before its end
-        self.assertFalse(clock._soon(slot, ctx))
-        ctx.now = at(7, 30)
-        self.assertTrue(clock._soon(slot, ctx))
-        self.assertEqual(clock._ring_from(slot), at(7, 30))     # ring starts at 7:30, not 8:00
-        self.assertEqual(clock._ring_from(zwem), at(13, 15))
-        # the slot countdown is drawn on the minute band (7:30-8:30), not as a stub on the hour ring
-        self.assertFalse(clock._minute_mode(slot, at(7, 29)))
-        self.assertTrue(clock._minute_mode(slot, at(7, 45)))
-        self.assertTrue(clock._minute_mode(slot, at(8, 10)))
 
     def test_readable_text(self):
         from app.render.canvas import readable_on

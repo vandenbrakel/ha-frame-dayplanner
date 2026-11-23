@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.15.0
+
+- Events redesigned around clear times: **start**, **end**, **leave before** (minutes), and a
+  separate **countdown ring** (on/off + length, default 30 minutes). The ring ends at the time to
+  leave, or at the start without leave before. School 08:30, leave 10, ring 20 = ring 08:00-08:20
+- The label below the clock shows the deadline (*08:20 School: vertrekken*) and counts down to it
+- The outer ring shows the event itself (start-end) only; no more lead-ins there, and nothing is
+  drawn twice while the countdown ring is on the clock
+- "Show" is now only list / week strip; the countdown is its own setting
+- Old settings are converted automatically: time slots and `show: countdown` events (start = old
+  end, ring = old range), events with `leave before` (ring as long as the old lead-in)
+
 ## 0.14.1
 
 - The TV's MAC address (for waking it) is learned right after start and every minute until known,

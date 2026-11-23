@@ -119,11 +119,14 @@ class TimeModule(Module):
 class ClockModule(Module):
     """Analog clock.
 
-    The dial shows the current half day (AM or PM, decided on the 24h time):
-    timed events and slots in that half are arcs on an outer ring (hour
-    scale).  During a slot's own hour (e.g. 08:00-08:25 for a slot
-    08:15-08:25) the slot is drawn on the minute scale instead, as a band
-    just inside the rim where the minute hand points.
+    The dial shows the current half day (AM or PM, decided on the 24h time).
+
+    * Timed events are arcs on an outer ring (hour scale), from 60 minutes before
+      they start until they end.
+    * An event with a countdown ring gets a band on the minute scale that ends at
+      the time to leave (or the start), e.g. 08:00-08:20 for school at 08:30 with
+      'leave 10 minutes before' and a 20 minute ring.  The band shows up 60 minutes
+      before that deadline and is coloured by the minutes left.
     """
     name, default_weight = "clock", 4.4
 
@@ -137,10 +140,8 @@ class ClockModule(Module):
         ink = th["ink"]
         now = ctx.now
 
-        # automatic 'leave' slots (from events) only show up close to leaving; own slots whole half-day
-        slots = [s for s in ctx.slots
-                 if self._minute_mode(s, now) or self._upcoming(s, ctx)
-                 or (s.source != "leave" and self._in_half(s, now))][:3]
+        # countdown rings: a label below the clock all half-day, the band itself close to the deadline
+        slots = [s for s in ctx.slots if self._in_half(s, now)][:3]
         if slots:  # legend below the clock
             row_h = (y1 - y0) * 0.115
             legend_top = y1 - row_h * len(slots)
@@ -150,16 +151,11 @@ class ClockModule(Module):
 
         cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
         outer = min(x1 - x0, y1 - y0) / 2
-        minute_slots = [s for s in slots if self._minute_mode(s, now)]
-        # an event whose time to leave is on the minute band is drawn there completely,
-        # not a second time on the hour scale
-        on_band = [s.ref for s in minute_slots if s.source == "leave" and s.ref]
-        # countdown events are drawn as slots (minute band), not a second time on the hour ring
-        hour_items = [e for e in ctx.events if e.timed and not e.countdown and not any(e is b for b in on_band)] \
-            if ctx.cfg.clock_event_arcs else []
-        # leave slots are already drawn as the lead-in of their event's arc
-        hour_items += [s for s in slots if s not in minute_slots and s.source != "leave"]
-        hour_items = [e for e in hour_items if self._in_half(e, now) and self._soon(e, ctx)]
+        bands = [s for s in slots if self._band_visible(s, now)]
+        # while an event's countdown band is on the clock, it is not drawn a second time on the hour ring
+        counting = [s.ref for s in bands]
+        hour_items = [e for e in ctx.events if e.timed and not any(e is c for c in counting)
+                      and self._in_half(e, now) and self._soon(e, ctx)] if ctx.cfg.clock_event_arcs else []
         ring = bool(hour_items)  # only reserve the outer ring when there is something on it
         r = outer * (0.83 if ring else 0.98)
 
@@ -167,7 +163,7 @@ class ClockModule(Module):
         draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=th["bg"], outline=ink, width=max(2, int(r * 0.03)))
         ctx.blocked.append(("ellipse", (cx - outer, cy - outer, cx + outer, cy + outer)))
         bubbles = []  # drawn after ticks and numbers, so no tick runs through them
-        for slot in minute_slots:
+        for slot in bands:
             bubbles += self._minute_band(draw, cx, cy, r, slot, ctx)
         if ring:
             self._hour_arcs(draw, cx, cy, r, outer, hour_items, ctx)
@@ -233,50 +229,40 @@ class ClockModule(Module):
         start = now.replace(hour=0 if now.hour < 12 else 12, minute=0, second=0, microsecond=0)
         return start, start + timedelta(hours=12)
 
-    def _ring_from(self, ev):
-        """Where an item starts on the outer ring: a time slot counts down the last 60 minutes
-        to its end (school 8:00-8:30 -> from 7:30), an event from its 'leave' time or start."""
-        if ev.source == "slot":
-            return min(ev.start, self._end(ev) - timedelta(minutes=SOON_MINUTES))
-        return getattr(ev, "leave", None) or ev.start
-
     def _in_half(self, ev, now) -> bool:
         """Still to come (or running) and within the current AM/PM half."""
         _h0, h1 = self._half(now)
-        return self._end(ev) > now and self._ring_from(ev) < h1
+        return self._end(ev) > now and ev.start < h1
 
     def _soon(self, ev, ctx) -> bool:
-        """Show on the outer ring only within the upcoming 60 minutes: an event from 60 minutes
-        before its start, a time slot from 60 minutes before its end, until it ends.
+        """Outer ring: only from 60 minutes before the start until the end.
         (A long prep time only switches the planner on earlier, see the schedule.)"""
-        deadline = self._end(ev) if ev.source == "slot" else ev.start
-        return deadline - timedelta(minutes=SOON_MINUTES) <= ctx.now < self._end(ev)
+        return ev.start - timedelta(minutes=SOON_MINUTES) <= ctx.now < self._end(ev)
 
-    def _minute_mode(self, slot, now) -> bool:
-        """From the full hour of the slot's start (24h) until it ends."""
-        begin = slot.start.replace(minute=0, second=0, microsecond=0)
-        if slot.source == "slot":  # and the countdown: the last 60 minutes before the end
-            begin = min(begin, self._ring_from(slot))
-        return begin <= now < self._end(slot)
+    @staticmethod
+    def _band_visible(slot, now) -> bool:
+        """A countdown band shows up 60 minutes before its deadline (its end) and stays until then."""
+        return slot.end - timedelta(minutes=SOON_MINUTES) <= now < slot.end
 
     @staticmethod
     def _upcoming(slot, ctx) -> bool:
+        """Label shows 'nog 12 min' this close to the deadline."""
         limit = timedelta(minutes=int(ctx.cfg.clock_slot_countdown_minutes))
-        return timedelta(0) < slot.start - ctx.now <= limit
+        return timedelta(0) < slot.end - ctx.now <= limit
 
     def _minute_band(self, draw, cx, cy, r, slot, ctx):
         rb = r * 0.97
         width = int(r * 0.13)
         bb = (cx - rb, cy - rb, cx + rb, cy + rb)
-        # only the real range (school 8:00-8:30), also while it already shows up beforehand (from 7:30)
+        # the ring itself (e.g. 08:00-08:20), also while it already shows up beforehand
         begin = slot.start
         a0 = (begin.minute + begin.second / 60) * 6 - 90
-        minutes = min(60.0, max(0.5, (self._end(slot) - begin).total_seconds() / 60))
+        minutes = min(60.0, max(0.5, (slot.end - begin).total_seconds() / 60))
         passed = 0.0
         if ctx.now > begin:
             passed = min(minutes, (ctx.now - begin).total_seconds() / 60)
         # small segments so the colour can follow the minutes left (green -> orange -> red -> purple)
-        total = (self._end(slot) - begin).total_seconds() / 60
+        total = (slot.end - begin).total_seconds() / 60
         steps = max(2, int(minutes * 4))
         for k in range(steps):
             m0, m1 = minutes * k / steps, minutes * (k + 1) / steps
@@ -286,37 +272,18 @@ class ClockModule(Module):
             overlap = 0.4 if k < steps - 1 else 0
             draw.arc(bb, a0 + m0 * 6, a0 + m1 * 6 + overlap, fill=color, width=width)
 
-        # leave slot: then a short piece of the event itself in its own colour, with its icon
-        # exactly where it starts (where green -> red ends); a gap keeps the ring readable
-        ev = slot.ref if slot.source == "leave" else None
-        if ev:
-            color = ev.color or ctx.theme["accent"]
-            e0 = a0 + minutes * 6
-            duration = ((ev.end - ev.start).total_seconds() / 60) if ev.end else 15
-            ev_minutes = max(0.0, min(duration, 15, 55 - minutes))
-            if ev_minutes >= 1:
-                draw.arc(bb, e0 - 0.3, e0 + ev_minutes * 6, fill=color, width=width)
-            ra = math.radians(e0)
-            px, py = cx + rb * math.cos(ra), cy + rb * math.sin(ra)
-            br = width * 0.95
+        # the event's icon at the deadline: when the minute hand gets there, it's time to go
+        ra = math.radians(a0 + minutes * 6)
+        px, py = cx + rb * math.cos(ra), cy + rb * math.sin(ra)
+        br = width * 0.95
+        color = slot.color or ctx.theme["accent"]
+        icon = slot.icon or "clock-outline"
 
-            def bubble(px=px, py=py, br=br, color=color, ev=ev):
-                draw.ellipse((px - br, py - br, px + br, py + br), fill=bubble_color(ev.icon, color),
-                             outline=ctx.theme["bg"], width=max(2, int(width * 0.12)))
-                draw_icon(draw, ev.icon, (px, py), br * 1.3, readable_on(color))
-            return [bubble]
-        if slot.source == "slot" and slot.icon:  # own slot: its icon at the deadline (the end)
-            ra = math.radians(a0 + minutes * 6)
-            px, py = cx + rb * math.cos(ra), cy + rb * math.sin(ra)
-            br = width * 0.95
-            color = self._slot_color(slot, ctx, 0)
-
-            def bubble(px=px, py=py, br=br, color=color):
-                draw.ellipse((px - br, py - br, px + br, py + br), fill=bubble_color(slot.icon, color),
-                             outline=ctx.theme["bg"], width=max(2, int(width * 0.12)))
-                draw_icon(draw, slot.icon, (px, py), br * 1.3, readable_on(color))
-            return [bubble]
-        return []
+        def bubble():
+            draw.ellipse((px - br, py - br, px + br, py + br), fill=bubble_color(icon, color),
+                         outline=ctx.theme["bg"], width=max(2, int(width * 0.12)))
+            draw_icon(draw, icon, (px, py), br * 1.3, readable_on(color))
+        return [bubble]
 
     @staticmethod
     def _slot_color(slot, ctx, minutes_left: float):
@@ -330,17 +297,14 @@ class ClockModule(Module):
         th = ctx.theme
         h = y1 - y0
         now = ctx.now
-        active = slot.start <= now < self._end(slot)
+        active = slot.start <= now < slot.end  # the ring is running
         color = slot.color or th["accent"]
         if active and ctx.cfg.clock_slot_gradient:  # pill follows the colour of the current minute
-            color = self._slot_color(slot, ctx, (self._end(slot) - now).total_seconds() / 60)
+            color = self._slot_color(slot, ctx, (slot.end - now).total_seconds() / 60)
         on_color = readable_on(color)
-        text = f"{slot.start:%H:%M}"
-        if slot.end and slot.end > slot.start:
-            text += f"-{slot.end:%H:%M}"
-        text += f"  {slot.title}"
-        if not active and self._upcoming(slot, ctx):
-            n = math.ceil((slot.start - now).total_seconds() / 60)
+        text = f"{slot.end:%H:%M}  {slot.title}"  # the deadline: time to leave, or the start
+        if self._upcoming(slot, ctx):
+            n = math.ceil((slot.end - now).total_seconds() / 60)
             text += f"  ({ctx.strings['in_minutes'].format(n=n)})"
         pad = h * 0.12
         ir = (h - 2 * pad) / 2 * 0.8
@@ -371,49 +335,16 @@ class ClockModule(Module):
             px, py = cx + ring_r * math.cos(ra), cy + ring_r * math.sin(ra)
             draw.ellipse((px - width / 2, py - width / 2, px + width / 2, py + width / 2), fill=color)
 
-        left = lambda t, deadline: (deadline - t).total_seconds() / 60  # noqa: E731
-
-        def time_left_arc(t_from, t_to, deadline):
-            """Arc from t_from to t_to coloured by the minutes left until deadline."""
-            steps = max(2, int((t_to - t_from).total_seconds() / 60))
-            for k in range(steps):
-                t0 = t_from + (t_to - t_from) * k / steps
-                t1 = t_from + (t_to - t_from) * (k + 1) / steps
-                draw.arc(bb, angle(t0), angle(t1) + 0.3, fill=time_left_color(left(t0 + (t1 - t0) / 2, deadline)),
-                         width=width)
-
         for ev in items:
-            if not self._in_half(ev, now):
-                continue
             color = ev.color or ctx.theme["accent"]
             end = min(self._end(ev), h1)
-            first_cap = None
-            # 'need to leave' lead-in, coloured by the minutes left until the event starts
-            leave = getattr(ev, "leave", None)
-            if leave and ev.start > now:
-                lead_from, lead_to = max(leave, now), min(ev.start, h1)
-                time_left_arc(lead_from, lead_to, ev.start)
-                first_cap = (angle(lead_from), time_left_color(left(lead_from, ev.start)))
-            if ev.start >= h1:  # only the lead-in falls in this half of the day
-                if first_cap:
-                    cap(*first_cap)
-                continue
-            start = max(self._ring_from(ev) if ev.source == "slot" else ev.start, now)
+            start = max(ev.start, now)
             a0 = angle(start)
             a1 = a0 + max((end - start).total_seconds() / 3600 * 30, 3)
-            if ev.source == "slot" and ctx.cfg.clock_slot_gradient:
-                # a time slot on the hour ring: the same time-left colours, deadline = end of the slot
-                time_left_arc(start, max(end, start + timedelta(minutes=6)), self._end(ev))
-                cap(a0, time_left_color(left(start, self._end(ev))))
-                cap(a1, time_left_color(0))
-            else:
-                draw.arc(bb, a0, a1, fill=color, width=width)
-                cap(*(first_cap or (a0, color)))
-                cap(a1, color)
-            if ev.source == "slot" and ev.start > start:  # slot: bubble on the slot itself, not on its countdown
-                s0 = angle(min(ev.start, end))
-                a0 = max(a0, min(s0, a1 - 3))
-            ra = math.radians((a0 + a1) / 2)  # icon bubble in the middle of the event itself
+            draw.arc(bb, a0, a1, fill=color, width=width)
+            cap(a0, color)
+            cap(a1, color)
+            ra = math.radians((a0 + a1) / 2)  # icon bubble in the middle of the event
             px, py = cx + ring_r * math.cos(ra), cy + ring_r * math.sin(ra)
             br = width * 1.15
             draw.ellipse((px - br, py - br, px + br, py + br), fill=bubble_color(ev.icon, color))

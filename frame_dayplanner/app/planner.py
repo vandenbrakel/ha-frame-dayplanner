@@ -29,6 +29,16 @@ def week_days(cfg: Config, today: date) -> list[date]:
     return [today + timedelta(days=(wd - today.weekday()) % 7) for wd in order]
 
 
+
+def countdown_ring(ev: Event, strings: dict) -> Event | None:
+    """The countdown ring of an event as a 'slot': start = start of the ring, end = the deadline
+    (time to leave, otherwise the start of the event)."""
+    if not ev.countdown or not ev.deadline:
+        return None
+    title = strings["leave_label"].format(title=ev.title) if ev.leave else ev.title
+    return replace(ev, title=title, source="slot", start=ev.deadline - timedelta(minutes=ev.countdown_minutes),
+                   end=ev.deadline, leave=None, ref=ev)
+
 class Planner:
     def __init__(self, ha: HAClient) -> None:
         self.ha = ha
@@ -164,7 +174,10 @@ class Planner:
         for d in (now.date() - timedelta(days=1), now.date()):  # yesterday: events running past midnight
             for ev in events_for_day(cfg, d, now.tzinfo, self._calendar):
                 if ev.start and ev.end:
-                    out.append(((ev.leave or ev.start) - prep, ev.end, ev.title))
+                    begin = (ev.leave or ev.start) - prep
+                    if ev.countdown:  # a long countdown ring switches the planner on early enough
+                        begin = min(begin, ev.deadline - timedelta(minutes=ev.countdown_minutes))
+                    out.append((begin, ev.end, ev.title))
         return out
 
     # --------------------------------------------------------------- context
@@ -178,19 +191,15 @@ class Planner:
             d = days[i]
             evs = events_for_day(cfg, d, tz, self._calendar)
             week_icons.append([(e.icon, e.color) for e in evs if e.icon and "week" in e.show])
-        # events with 'clock countdown': a label below the clock and a band on the minute scale
+        # countdown rings: a band on the minute scale that ends at the time to leave (or the start)
         slots = []
         for d in (now.date(), now.date() + timedelta(days=1)):
             day_events = events if d == now.date() else events_for_day(cfg, d, tz, self._calendar)
             for ev in day_events:
-                if ev.countdown and ev.start:
-                    slots.append(replace(ev, source="slot", end=ev.end or ev.start, leave=None, ref=ev))
-        # events with 'leave before' get an automatic slot from leaving time until the start
-        for ev in events:
-            if ev.leave and ev.start:
-                label = strings["leave_label"].format(title=ev.title)
-                slots.append(Event(label, ev.day, ev.icon, ev.color, ev.leave, ev.start, False, "leave", ref=ev))
-        slots.sort(key=lambda s: s.start)
+                ring = countdown_ring(ev, strings)
+                if ring:
+                    slots.append(ring)
+        slots.sort(key=lambda s: s.end)
         seed = puzzles.seed_for(now, cfg.puzzle_refresh, session_id)
         word = puzzles.pick_word(cfg, seed)
         return RenderContext(

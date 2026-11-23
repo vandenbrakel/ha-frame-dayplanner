@@ -115,18 +115,20 @@ class EventRule:
     end: time | None = None
     highlight: bool = False
     color: str = ""
-    leave_before: int = 0  # minutes: 'need to leave' lead-in on the clock
-    show: frozenset = frozenset(("list", "week"))  # list, week, countdown (see SHOW_OPTIONS)
+    leave_before: int = 0  # minutes before the start the child has to leave
+    countdown: bool = False  # countdown ring on the clock
+    countdown_minutes: int = 30  # length of the ring; it ends at the leave time (or the start)
+    show: frozenset = frozenset(("list", "week"))  # list and/or week (see SHOW_OPTIONS)
 
 
-# where an event shows up: the events list, the week strip, and/or as a countdown on the clock
-# (label below the clock + band on the minute scale, coloured by the minutes left: the old 'time slots')
-SHOW_OPTIONS = ("list", "week", "countdown")
+# where an event shows up besides the clock: the events list and/or the week strip
+SHOW_OPTIONS = ("list", "week")
 DEFAULT_SHOW = "list,week"
+DEFAULT_RING = 30
 
 
 def parse_show(value) -> frozenset:
-    """'list,week,countdown' -> set.  Missing = list + week; an empty string = nowhere."""
+    """'list,week' -> set.  Missing = list + week; an empty string = nowhere."""
     if value is None:
         value = DEFAULT_SHOW
     items = {p.strip().lower() for p in str(value).split(",") if p.strip()}
@@ -136,18 +138,56 @@ def parse_show(value) -> frozenset:
     return frozenset(items)
 
 
+def _hm(value) -> int | None:
+    t = parse_time(value) if value else None
+    return t.hour * 60 + t.minute if t else None
+
+
+def _clamp_ring(minutes) -> int:
+    return max(1, min(60, int(minutes or DEFAULT_RING)))
+
+
+def _migrate_event(ev: dict) -> dict:
+    """Older event formats -> start / end / leave_before + countdown ring.
+
+    * show: countdown (0.12, and old clock slots): a range ending at a deadline, e.g. Naar school
+      08:00-08:30 -> start 08:30 with a 30 minute ring.
+    * leave_before without a countdown setting (0.9-0.14): the ring ran from leaving until the
+      start -> countdown ring of the same length, now ending at the leave time.
+    """
+    if "countdown" in ev:
+        return ev
+    tokens = [p.strip().lower() for p in str(ev.get("show") if ev.get("show") is not None else DEFAULT_SHOW).split(",")
+              if p.strip()]
+    out = dict(ev)
+    if "countdown" in tokens:
+        start, end = _hm(ev.get("start")), _hm(ev.get("end"))
+        deadline = ev.get("end") or ev.get("start")
+        length = (end - start) % (24 * 60) if start is not None and end is not None and end != start else DEFAULT_RING
+        out.update(start=deadline, countdown=True, countdown_minutes=_clamp_ring(length),
+                   show=",".join(t for t in tokens if t != "countdown"))
+        out.pop("end", None)
+    elif ev.get("leave_before"):
+        out.update(countdown=True, countdown_minutes=_clamp_ring(ev.get("leave_before")))
+    return out
+
+
 def migrate_options(options: dict) -> dict:
-    """Old 'clock_slots' become events that only show as a countdown on the clock."""
-    slots = (options or {}).get("clock_slots") or []
-    if not slots:
+    """Old 'clock_slots' and older event formats -> the current event format."""
+    options = options or {}
+    slots = options.get("clock_slots") or []
+    events = options.get("events") or []
+    if not slots and not any(isinstance(e, dict) and "countdown" not in e
+                             and (e.get("leave_before") or "countdown" in str(e.get("show") or ""))
+                             for e in events):
         return options
     out = dict(options)
-    events = list(out.get("events") or [])
+    events = [_migrate_event(e) if isinstance(e, dict) else e for e in events]
     for sl in slots:
         ev = {"title": sl.get("label") or "", "when": sl.get("days") or "daily", "start": sl.get("start"),
               "end": sl.get("end") or sl.get("start"), "icon": sl.get("icon") or "mdi:clock-outline",
               "color": sl.get("color") or "#e0453a", "show": "countdown"}
-        events.append({k: v for k, v in ev.items() if v not in (None, "")})
+        events.append(_migrate_event({k: v for k, v in ev.items() if v not in (None, "")}))
     out["events"], out["clock_slots"] = events, []
     return out
 
@@ -278,6 +318,15 @@ def validate_when(value: str) -> str:
     return value
 
 
+def _ring_minutes(value) -> int:
+    if value in (None, ""):
+        return DEFAULT_RING
+    n = int(value)
+    if not 1 <= n <= 60:
+        raise ValueError(f"countdown ring must be 1-60 minutes, not {n}")
+    return n
+
+
 def _minutes(value) -> int:
     if value in (None, ""):
         return 0
@@ -339,7 +388,8 @@ def build_config(options: dict, strict: bool = False) -> Config:
             title=e["title"], when=validate_when(str(e.get("when", "daily"))), icon=e.get("icon") or "",
             start=parse_time(e.get("start")), end=parse_time(e.get("end")),
             highlight=bool(e.get("highlight", False)), color=e.get("color") or "",
-            leave_before=_minutes(e.get("leave_before")), show=parse_show(e.get("show"))))
+            leave_before=_minutes(e.get("leave_before")), countdown=bool(e.get("countdown", False)),
+            countdown_minutes=_ring_minutes(e.get("countdown_minutes")), show=parse_show(e.get("show"))))
         if item:
             cfg.events.append(item)
     if strict and errors:

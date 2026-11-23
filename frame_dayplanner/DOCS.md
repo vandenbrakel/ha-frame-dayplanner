@@ -43,7 +43,8 @@ with a start time switches the planner on outside the schedule too, from
 `schedule_event_minutes` (default 30) before until the event ends. With
 `leave_before` the prep time counts from the time to leave: Zwemles 14:00,
 leave 45 min before, prep 30 min → shown 12:45–15:00. Timed events from your
-HA calendars count too (after the word filters); all-day events don't.
+HA calendars count too (after the word filters); all-day events don't. A
+countdown ring that starts earlier switches the planner on at the start of the ring.
 
 Outside these windows nothing happens. *Stop & restore* during a window ends
 it until the next window.
@@ -158,58 +159,63 @@ layout_portrait:
     modules: "week"
 ```
 
-## Countdown on the clock (time slots)
+## Countdown ring on the clock
 
-Mark important moments, such as when it's time to leave for school. This is an
-ordinary event with **Show: countdown on the clock** (`show: countdown`):
+Every event has three times and one ring:
+
+| Setting | Meaning | School example |
+|---|---|---|
+| `start` / `end` | the event itself | 08:30 – 14:00 |
+| `leave_before` | minutes before the start the child has to leave (optional) | 10 → leave at 08:20 |
+| `countdown` | a countdown ring on the clock: on/off | on |
+| `countdown_minutes` | how long the ring is (1–60, default 30) | 20 |
+
+The ring **ends at the time to leave**, or at the start when there is no
+`leave_before`. School above: ring 08:00 – 08:20, ending at 08:20 with the
+school icon. When the minute hand reaches the icon, it's time to go.
 
 ```yaml
 events:
-  - title: Naar school
+  - title: School
     when: mon-fri
-    start: "08:00"
-    end: "08:30"
     icon: mdi:school
-    color: "#e0453a"
-    show: countdown      # list, week, countdown; default: list,week
+    start: "08:30"
+    end: "14:00"
+    leave_before: 10
+    countdown: true
+    countdown_minutes: 20
+    show: ""            # only on the clock; list, week = also in the list / week strip
 ```
 
-`show` decides where an event appears: `list` (the events module), `week` (an
-icon on the week strip) and/or `countdown` (a label below the clock and a band
-on the minute scale). Combine them as you like, e.g. `show: list,countdown`.
-Without an end time a countdown counts down to its start.
-The old `clock_slots` setting still works: existing slots are moved into Events
-automatically (with `show: countdown`) and saved that way the next time you
-save the settings.
+* The ring is drawn on the **minute scale** (a band just inside the rim) and shows
+  up 60 minutes before it ends. The part that has passed fades out.
+* Below the clock a label shows the deadline: *08:20 School: vertrekken*, with
+  *(nog 12 min)* in the last `clock_slot_countdown_minutes` (default 60). While
+  the ring runs the label is filled with the colour of the current minute.
+* The colour shows the **minutes left** until the end of the ring:
 
-The clock dial always shows the current half of the day, using the 24-hour
-time: before 12:00 only morning items are drawn, after 12:00 only
-afternoon/evening ones. So a countdown at 20:15 never shows up at 08:15.
-
-* A countdown shows up **60 minutes before its end** (or from the full hour of its
-  start, if that is earlier) and stays until it ends. "Naar school" 08:00–08:30
-  appears at 07:30.
-* It is drawn on the **minute scale**: a coloured band just inside the rim over
-  its real range only, minute 0 to 30 for 08:00–08:30, with its icon at the end.
-  When the minute hand reaches the icon it's time to go.
-* Other timed events are arcs on the outer ring (hour scale). The outer ring only
-  shows what starts within the next 60 minutes (or is running). A longer prep
-  time only switches the planner on earlier (see Schedule).
-* The colour shows the **minutes left** until the deadline (the end of a countdown,
-  or the start of an event with `leave_before`), on every ring:
-
-  | Minutes left | Colour | At school 8:30 |
+  | Minutes left | Colour | Leave at 8:20 |
   |---|---|---|
-  | more than 15 | green | until 8:15 |
-  | 15 – 10 | orange | 8:15 – 8:20 |
-  | 10 – 5 | red | 8:20 – 8:25 |
-  | last 5 | purple | 8:25 – 8:30 |
+  | more than 15 | green | until 8:05 |
+  | 15 – 10 | orange | 8:05 – 8:10 |
+  | 10 – 5 | red | 8:10 – 8:15 |
+  | last 5 | purple | 8:15 – 8:20 |
 
   The colours blend smoothly. `clock_slot_gradient: false` uses the event's own colour.
-  The part that has passed fades out.
-* The label below the clock shows *nog 13 min* in the last
-  `clock_slot_countdown_minutes` before the start. During the slot it is
-  filled with the colour of the current minute.
+* Timed events are also arcs on the **outer ring** (hour scale, `clock_event_arcs`)
+  from 60 minutes before they start until they end; not while their countdown ring
+  is on the clock, so nothing is drawn twice.
+* The clock dial shows the current half of the day (24-hour time): before 12:00
+  only morning items, after 12:00 only afternoon/evening ones.
+
+`show` decides where else an event appears: `list` (the events module) and/or
+`week` (an icon on the week strip). Default both; `show: ""` = only on the clock.
+
+Older settings are converted automatically (and saved that way the next time you
+save the settings): old clock time slots and `show: countdown` events become an
+event starting at their end time with a ring as long as the old range (Naar school
+08:00–08:30 → start 08:30, 30 minute ring), and events with `leave_before` get a
+countdown ring as long as the old lead-in.
 
 ## Hidden figure
 
@@ -230,7 +236,9 @@ events:
     icon: mdi:swim           # any Material Design Icon
     start: "14:00"           # optional: shows an arc on the clock
     end: "17:00"
-    leave_before: 15         # optional: time to leave, see below
+    leave_before: 15         # optional: time to leave
+    countdown: true          # optional: countdown ring ending at the time to leave
+    countdown_minutes: 30
     highlight: true          # big, in capitals
   - title: Spelen met Fedde
     when: 2026-11-20         # once
@@ -251,11 +259,8 @@ Settings tab finds both icons and emoji, in English and Dutch (*aap*, *fiets*). 
 that is also an icon name is an icon; write `text:swim` to show the word.
 This works for events and icon rules.
 
-**Time to leave:** with `start` and `leave_before` (minutes) the clock shows a
-green → yellow → orange → red lead-in from the time to leave until the start,
-before the event's own arc. In the hour of leaving it also works like a time
-slot: the minute band and a label *Zwemles: vertrekken (nog 10 min)* below the
-clock.
+**Time to leave and countdown ring:** `leave_before`, `countdown` and
+`countdown_minutes`, see *Countdown ring on the clock*.
 
 Multiple rules in one `when` can be separated with `;`. `monthly 31` means the
 last day of every month. The **Settings** tab on the Dayplanner page has a picker

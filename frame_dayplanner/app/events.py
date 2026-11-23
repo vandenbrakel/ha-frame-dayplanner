@@ -25,12 +25,18 @@ class Event:
     highlight: bool = False
     source: str = "custom"
     leave: datetime | None = None  # time to leave (before start)
-    ref: "Event | None" = None  # for automatic 'leave' slots: the event they belong to
-    show: frozenset = frozenset(("list", "week"))  # list, week, countdown (clock)
+    ref: "Event | None" = None  # countdown rings: the event they belong to
+    show: frozenset = frozenset(("list", "week"))  # list and/or week strip
+    countdown_minutes: int = 0  # countdown ring on the clock (0 = none)
 
     @property
     def countdown(self) -> bool:
-        return "countdown" in self.show
+        return bool(self.countdown_minutes)
+
+    @property
+    def deadline(self) -> datetime | None:
+        """Where the countdown ring ends: time to leave, otherwise the start."""
+        return self.leave or self.start
 
     @property
     def timed(self) -> bool:
@@ -78,15 +84,14 @@ def configured_events(cfg: Config, d: date, tz) -> list[Event]:
             continue
         start = datetime.combine(d, rule.start, tz) if rule.start else None
         end = datetime.combine(d, rule.end, tz) if rule.end else None
-        countdown = "countdown" in rule.show
-        if start and not end:  # a countdown without end time counts down to its start
-            end = start if countdown else start + timedelta(hours=1)
+        if start and not end:
+            end = start + timedelta(hours=1)
         if start and end and end < start:  # e.g. 23:30-00:15
             end += timedelta(days=1)
         leave = start - timedelta(minutes=rule.leave_before) if start and rule.leave_before else None
-        out.append(Event(rule.title, d, rule.icon or ("clock-outline" if countdown else "calendar-star"),
-                         rule.color or color_for(rule.title), start, end, rule.highlight, "custom", leave,
-                         show=rule.show))
+        out.append(Event(rule.title, d, rule.icon or "calendar-star", rule.color or color_for(rule.title),
+                         start, end, rule.highlight, "custom", leave, show=rule.show,
+                         countdown_minutes=rule.countdown_minutes if rule.countdown and start else 0))
     return out
 
 
