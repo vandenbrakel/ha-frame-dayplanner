@@ -476,7 +476,8 @@ const W = {
     return el('div', {class: 'inline'}, o.options.map(([val, label]) => el('label', {class: 'inline', style: 'margin-right:10px'},
       el('input', {type: 'checkbox', checked: chosen.has(val), onchange: (e) => {
         e.target.checked ? chosen.add(val) : chosen.delete(val);
-        on(o.options.map(([x]) => x).filter((x) => chosen.has(x)).join(','));
+        // nothing ticked = o.none ('none'): an empty value would be dropped and fall back to the default
+        on(o.options.map(([x]) => x).filter((x) => chosen.has(x)).join(',') || o.none || '');
       }}), label || val)));
   },
   colors7(v, on) {
@@ -568,7 +569,7 @@ const SPEC = [
         {key: 'countdown', label: 'Countdown ring', type: 'bool'},
         {key: 'countdown_minutes', label: 'Ring', type: 'number', min: 1, max: 60, step: 5, optional: true,
           suffix: 'minutes, ends at the leave time (or the start); empty = 30'},
-        {key: 'show', label: 'Show', type: 'checks', default: 'list,week',
+        {key: 'show', label: 'Show', type: 'checks', default: 'list,week', none: 'none',
           options: [['list', 'in the list'], ['week', 'in the week strip']]},
         {key: 'highlight', label: 'Big', type: 'bool'},
         {key: 'color', label: 'Colour', type: 'color', optional: true}]},

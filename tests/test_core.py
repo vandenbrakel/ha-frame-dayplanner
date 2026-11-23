@@ -262,12 +262,18 @@ class SlotAndHiddenTests(unittest.TestCase):
         self.assertEqual(ev["Zwemles"], {"title": "Zwemles", "when": "mon"})                    # untouched
         # old slot 08:00-08:30 = counting down to 08:30 -> start 08:30 with a 30 minute ring, only on the clock
         self.assertEqual(ev["Naar school"], {"title": "Naar school", "when": "mon-fri", "start": "08:30",
-                                             "icon": "mdi:school", "color": "#e0453a", "show": "",
+                                             "icon": "mdi:school", "color": "#e0453a", "show": "none",
                                              "countdown": True, "countdown_minutes": 30})
         self.assertEqual((ev["Gym"]["start"], ev["Gym"]["countdown_minutes"], ev["Gym"]["show"]), ("08:25", 15, "list"))
         # leave_before used to draw a ring from leaving until the start: same length, now ending at leaving
         self.assertEqual((ev["Zwemdag"]["countdown"], ev["Zwemdag"]["countdown_minutes"]), (True, 45))
         self.assertEqual(migrate_options(new), new)  # nothing left to move
+        # 'only on the clock' saved as an empty string (0.15.0) becomes 'none', so the form keeps it
+        empty = {"events": [{"title": "School", "when": "mon", "countdown": True, "show": ""}]}
+        self.assertEqual(migrate_options(empty)["events"][0]["show"], "none")
+        from app.config import parse_show
+        self.assertEqual(parse_show("none"), frozenset())
+        self.assertEqual(parse_show("week"), frozenset({"week"}))
         cfg = cfg_with(**old)
         self.assertEqual([r.show for r in cfg.events if r.title == "Naar school"], [frozenset()])
 

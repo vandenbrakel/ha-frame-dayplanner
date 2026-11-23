@@ -184,7 +184,7 @@ events:
     leave_before: 10
     countdown: true
     countdown_minutes: 20
-    show: ""            # only on the clock; list, week = also in the list / week strip
+    show: none          # only on the clock; list, week = also in the list / week strip
 ```
 
 * The ring is drawn on the **minute scale** (a band just inside the rim) and shows
@@ -209,7 +209,7 @@ events:
   only morning items, after 12:00 only afternoon/evening ones.
 
 `show` decides where else an event appears: `list` (the events module) and/or
-`week` (an icon on the week strip). Default both; `show: ""` = only on the clock.
+`week` (an icon on the week strip). Default both; `show: none` = only on the clock.
 
 Older settings are converted automatically (and saved that way the next time you
 save the settings): old clock time slots and `show: countdown` events become an

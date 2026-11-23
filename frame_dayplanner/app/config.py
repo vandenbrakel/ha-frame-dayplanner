@@ -128,10 +128,10 @@ DEFAULT_RING = 30
 
 
 def parse_show(value) -> frozenset:
-    """'list,week' -> set.  Missing = list + week; an empty string = nowhere."""
+    """'list,week' -> set.  Missing = list + week; 'none' (or an empty string) = only on the clock."""
     if value is None:
         value = DEFAULT_SHOW
-    items = {p.strip().lower() for p in str(value).split(",") if p.strip()}
+    items = {p.strip().lower() for p in str(value).split(",") if p.strip()} - {"none"}
     unknown = items - set(SHOW_OPTIONS)
     if unknown:
         raise ValueError(f"unknown show option {', '.join(sorted(unknown))} (use {', '.join(SHOW_OPTIONS)})")
@@ -155,6 +155,8 @@ def _migrate_event(ev: dict) -> dict:
     * leave_before without a countdown setting (0.9-0.14): the ring ran from leaving until the
       start -> countdown ring of the same length, now ending at the leave time.
     """
+    if ev.get("show") == "":  # 'only on the clock' used to be an empty string, which the form dropped
+        ev = {**ev, "show": "none"}
     if "countdown" in ev:
         return ev
     tokens = [p.strip().lower() for p in str(ev.get("show") if ev.get("show") is not None else DEFAULT_SHOW).split(",")
@@ -165,7 +167,7 @@ def _migrate_event(ev: dict) -> dict:
         deadline = ev.get("end") or ev.get("start")
         length = (end - start) % (24 * 60) if start is not None and end is not None and end != start else DEFAULT_RING
         out.update(start=deadline, countdown=True, countdown_minutes=_clamp_ring(length),
-                   show=",".join(t for t in tokens if t != "countdown"))
+                   show=",".join(t for t in tokens if t != "countdown") or "none")
         out.pop("end", None)
     elif ev.get("leave_before"):
         out.update(countdown=True, countdown_minutes=_clamp_ring(ev.get("leave_before")))
@@ -177,8 +179,8 @@ def migrate_options(options: dict) -> dict:
     options = options or {}
     slots = options.get("clock_slots") or []
     events = options.get("events") or []
-    if not slots and not any(isinstance(e, dict) and "countdown" not in e
-                             and (e.get("leave_before") or "countdown" in str(e.get("show") or ""))
+    if not slots and not any(isinstance(e, dict) and (e.get("show") == "" or "countdown" not in e
+                             and (e.get("leave_before") or "countdown" in str(e.get("show") or "")))
                              for e in events):
         return options
     out = dict(options)

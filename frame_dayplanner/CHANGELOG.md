@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.1
+
+- Fix: unticking everything under Show (only on the clock) was stored as an empty value, which the
+  settings form dropped, so the event fell back to list + week strip. It is now stored as
+  `show: none`; existing empty values are converted
+
 ## 0.15.0
 
 - Events redesigned around clear times: **start**, **end**, **leave before** (minutes), and a

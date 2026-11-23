@@ -30,7 +30,7 @@ for orientation in ("portrait", "landscape"):
         "weather_entity": "weather.home",
         "events": [
             {"title": "School", "when": "mon-fri", "icon": "mdi:school", "start": "08:30", "end": "14:00",
-             "leave_before": 10, "countdown": True, "countdown_minutes": 20, "color": "#e0453a", "show": ""},
+             "leave_before": 10, "countdown": True, "countdown_minutes": 20, "color": "#e0453a", "show": "none"},
             {"title": "Zwemdag", "when": "mon", "icon": "mdi:swim", "start": "14:00", "end": "17:00",
              "highlight": True, "color": "#1f9aa8"},
             {"title": "Spelen met Fedde", "when": now.date().isoformat(), "icon": "mdi:account-group"},
