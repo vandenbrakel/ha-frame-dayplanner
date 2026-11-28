@@ -210,9 +210,9 @@ class EventWindowTests(unittest.TestCase):
         p = Planner(HAClient())
         p._current = {"state": "sunny", "attributes": {"temperature": 9}}
         today = datetime(2026, 11, 15, 10, 0, tzinfo=TZ)
-        p._weather_periods(cfg, today, {"periods": ["a", "b", "c"]})
+        p._weather_periods(cfg, today, {"periods": ["a", "b", "c", "d"]})
         memo = dict(p._weather_memo)
-        p._weather_periods(cfg, datetime(2026, 11, 16, 7, 0, tzinfo=TZ), {"periods": ["a", "b", "c"]}, simulated=True)
+        p._weather_periods(cfg, datetime(2026, 11, 16, 7, 0, tzinfo=TZ), {"periods": ["a", "b", "c", "d"]}, simulated=True)
         self.assertEqual(p._weather_memo, memo)
 
     def test_setting_off_and_prep_time(self):
@@ -529,8 +529,36 @@ class SlotAndHiddenTests(unittest.TestCase):
         p = Planner(HAClient())
         p._forecast = [{"datetime": "2026-11-16T00:00:00+01:00", "condition": "rainy", "temperature": 9},
                        {"datetime": "2026-11-17T00:00:00+01:00", "condition": "sunny", "temperature": 12}]
-        periods = p._weather_periods(cfg, datetime(2026, 11, 16, 7, 0, tzinfo=TZ), {"periods": ["a", "b", "c"]})
-        self.assertEqual([x["condition"] for x in periods], ["rainy", "rainy", "rainy"])
+        periods = p._weather_periods(cfg, datetime(2026, 11, 16, 7, 0, tzinfo=TZ), {"periods": ["a", "b", "c", "d"]})
+        self.assertEqual([x["condition"] for x in periods], ["rainy", "rainy", "rainy", "sunny"])  # night = 17th
+
+    def test_night_weather(self):
+        from app.ha import HAClient
+        from app.planner import Planner
+        from app.render.modules import NIGHT_ICONS, WEATHER_ICONS
+
+        cfg = cfg_with(weather_entity="weather.forecast_home")
+        p = Planner(HAClient())
+        # hourly forecast: clear at 02:00 tonight, cloudy at 02:00 this morning (already running)
+        p._forecast = [{"datetime": f"2026-11-{d}T{h:02d}:00:00+01:00", "condition": c, "temperature": t}
+                       for d, h, c, t in ((16, 2, "cloudy", 3), (16, 9, "rainy", 6), (16, 14, "rainy", 8),
+                                          (16, 19, "partlycloudy", 5), (17, 2, "sunny", 1))]
+        labels = {"periods": ["ochtend", "middag", "avond", "nacht"]}
+        evening = p._weather_periods(cfg, datetime(2026, 11, 16, 20, 0, tzinfo=TZ), labels)
+        self.assertEqual([x["label"] for x in evening], ["ochtend", "middag", "avond", "nacht"])
+        night = evening[3]
+        self.assertEqual((night["condition"], night["temperature"], night["night"]), ("sunny", 1, True))
+        self.assertFalse(night["past"] or night["current"])                  # tonight, still to come
+        early = p._weather_periods(cfg, datetime(2026, 11, 16, 3, 0, tzinfo=TZ), labels)[3]
+        self.assertTrue(early["current"])                                      # 03:00: this night
+        # on the planner: moon instead of sun, moon behind a cloud for partly cloudy
+        self.assertEqual(NIGHT_ICONS["sunny"], WEATHER_ICONS["clear-night"])
+        self.assertEqual(NIGHT_ICONS["partlycloudy"][0], "weather-night-partly-cloudy")
+        self._render(datetime(2026, 11, 16, 20, 0, tzinfo=TZ), weather_entity="weather.forecast_home")
+        # setting off: three sections as before
+        off = p._weather_periods(cfg_with(weather_entity="weather.x", weather_night=False),
+                                 datetime(2026, 11, 16, 20, 0, tzinfo=TZ), labels)
+        self.assertEqual(len(off), 3)
 
     def test_history_uses_last_updated(self):
         from app.ha import HAClient

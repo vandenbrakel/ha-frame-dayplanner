@@ -28,6 +28,11 @@ WEATHER_ICONS = {
     "windy": ("weather-windy", "#6aa39a"),
     "windy-variant": ("weather-windy-variant", "#6aa39a"),
 }
+# the night section: moon instead of sun
+NIGHT_ICONS = {
+    "sunny": WEATHER_ICONS["clear-night"],
+    "partlycloudy": ("weather-night-partly-cloudy", "#7d8bb8"),
+}
 
 
 def rounded_panel(draw, box, ctx, fill=None, radius=None):
@@ -379,7 +384,8 @@ class WeatherModule(Module):
             if p.get("current"):
                 rounded_panel(draw, box_i, ctx)
             dim = 0.6 if p.get("past") else 0
-            icon, color = WEATHER_ICONS.get(p.get("condition") or "", ("weather-cloudy", "#8d99a6"))
+            cond = p.get("condition") or ""
+            icon, color = (p.get("night") and NIGHT_ICONS.get(cond)) or WEATHER_ICONS.get(cond, ("weather-cloudy", "#8d99a6"))
             ink = mix(th["ink"], th["bg"], dim)
             cxm = bx0 + cw / 2
             draw.text((cxm, y0 + h * 0.13), p["label"], font=font(label_size), fill=mix(th["muted"], th["bg"], dim), anchor="mm")

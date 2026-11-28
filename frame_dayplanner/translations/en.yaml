@@ -110,6 +110,9 @@ configuration:
   weather_entity:
     name: Weather entity
     description: A weather entity, e.g. weather.forecast_home. Leave empty to hide weather.
+  weather_night:
+    name: Night weather
+    description: A fourth section for the coming night (00:00-06:00), with night icons (moon instead of sun).
   events:
     name: Events
     description: "Repeating or one-time events. when: weekly 'mon' or 'mon,wed' | monthly 'monthly 15' or 'monthly 1st wed' / 'monthly last fri' | yearly '11-20' | once '2026-11-20' | period '2026-12-21..2027-01-04'. Optional icon (mdi:swim, an emoji like 🐒, or a letter / word like A or GYM), start/end (HH:MM), leave_before (minutes before the start the child has to leave), countdown (true: a ring on the clock's minute scale plus a label below the clock, counting down to the leave time, or the start without leave_before), countdown_minutes (length of that ring, 1-60, default 30), show (list, week; default 'list,week'; empty = only on the clock), highlight, color (#hex). Easier: use the Settings tab on the Dayplanner page."

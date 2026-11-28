@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.0
+
+- Night weather: a fourth weather section *nacht* for the coming night (00:00-06:00), with night
+  icons (moon instead of sun when clear, moon behind a cloud when partly cloudy). Setting
+  *Night weather* (on by default) to go back to three sections
+
 ## 0.15.2
 
 - Short countdown rings (under 20 minutes) always start green: the whole green, yellow, orange,

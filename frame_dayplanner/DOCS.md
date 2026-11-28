@@ -351,16 +351,21 @@ and which forecast each one supports.
 
 Recommended: **Meteorologisk institutt (Met.no)**. It's free, needs no account,
 is built into Home Assistant and gives an *hourly* forecast, so morning,
-afternoon and evening each get their own weather. Add it via
+afternoon, evening and night each get their own weather. Add it via
 *Settings → Devices & services → Add integration → Meteorologisk institutt*;
 the entity is usually `weather.forecast_home`.
 
 Alternatives: *OpenWeatherMap* (hourly, free API key) or *Buienradar*
-(daily forecast only, so all three periods show the same day forecast;
+(daily forecast only, so the periods of one day show the same day forecast;
 the current period uses the actual conditions).
 
 Periods that have already passed show the forecast that was shown earlier
 that day; right after a restart they show *–*.
+
+**Night** (`weather_night`, on by default): a fourth section *nacht* for the
+coming night, 00:00–06:00 (the forecast for 02:00). Before 06:00 it is the night
+you are in. It uses night icons: a moon instead of the sun when it is clear, a
+moon behind a cloud when partly cloudy. Turn it off for three sections as before.
 
 ## Notes
 

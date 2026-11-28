@@ -67,6 +67,7 @@ DEFAULTS: dict = {
     "hidden_color": "",  # empty = follow the theme
     "hidden_size": 5,
     "hidden_count": 1,
+    "weather_night": True,
     "weather_entity": "",
     "events": [],
     "calendar_entities": [],

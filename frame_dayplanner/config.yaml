@@ -1,5 +1,5 @@
 name: Frame Dayplanner
-version: "0.15.2"
+version: "0.16.0"
 slug: frame_dayplanner
 description: Kid-friendly day planner (clock, weather, events, sums, words) pushed to a Samsung The Frame in art mode.
 url: https://github.com/vandenbrakel/ha-frame-dayplanner
@@ -72,6 +72,7 @@ options:
   hidden_size: 5
   hidden_count: 1
   weather_entity: weather.forecast_home
+  weather_night: true
   events:
     - title: Zwemdag
       when: mon
@@ -164,6 +165,7 @@ schema:
   hidden_size: int(1,20)
   hidden_count: int(1,5)
   weather_entity: str?
+  weather_night: bool
   events:
     - title: str
       when: str

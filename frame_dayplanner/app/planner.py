@@ -17,6 +17,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # (start hour, end hour, representative hour)
 PERIODS = [(6, 12, 9), (12, 18, 14), (18, 24, 19)]
+NIGHT = (0, 6, 2)  # the night after the evening (00:00-06:00), forecast at 02:00
 WEATHER_TTL = 15 * 60
 CALENDAR_TTL = 5 * 60
 
@@ -92,21 +93,33 @@ class Planner:
                         ent, week_start, datetime.combine(now.date() + timedelta(days=8), datetime.min.time(), now.tzinfo))
                 self._calendar, self._calendar_key, self._calendar_at = items, key, mono
 
+    @staticmethod
+    def _period_times(cfg: Config, now: datetime) -> list[tuple[datetime, datetime, datetime, bool]]:
+        """(start, end, representative time, night) per weather period.  Morning, afternoon and
+        evening are today; the night (00-06) is the coming one, or the current one before 06:00."""
+        day = datetime.combine(now.date(), datetime.min.time(), now.tzinfo)
+        at = lambda d, h: d + timedelta(hours=h)  # noqa: E731
+        out = [(at(day, h0), at(day, h1), at(day, rep), False) for h0, h1, rep in PERIODS]
+        if cfg.weather_night:
+            night = day if now.hour < NIGHT[1] else day + timedelta(days=1)
+            out.append((at(night, NIGHT[0]), at(night, NIGHT[1]), at(night, NIGHT[2]), True))
+        return out
+
     def _weather_periods(self, cfg: Config, now: datetime, strings: dict, simulated: bool = False) -> list[dict]:
         """simulated: 'now' is a test time (e.g. tomorrow 07:00); use only the forecast and
         leave the per-day memory alone."""
         if not cfg.weather_entity:
             return []
         out = []
-        for i, (h0, h1, rep) in enumerate(PERIODS):
+        for i, (start, end, rep, night) in enumerate(self._period_times(cfg, now)):
             p = {"label": strings["periods"][i], "condition": None, "temperature": None,
-                 "past": now.hour >= h1, "current": h0 <= now.hour < h1}
-            key = (now.date(), i)
+                 "past": now >= end, "current": start <= now < end, "night": night}
+            key = (start.date(), i)
             if p["current"] and self._current and not simulated:
                 p["condition"] = self._current.get("state")
                 p["temperature"] = self._current.get("attributes", {}).get("temperature")
             elif not p["past"]:
-                best = self._pick_forecast(now, rep, evening=i == 2)
+                best = self._pick_forecast(rep, dark=i >= 2)
                 if best:
                     p["condition"], p["temperature"] = best.get("condition"), best.get("temperature")
             if simulated:
@@ -116,7 +129,7 @@ class Planner:
             elif key in self._weather_memo:
                 p.update(self._weather_memo[key])
             elif p["past"]:
-                past = self._from_history(now, rep)
+                past = self._from_history(now, rep.hour)
                 if past:
                     p.update(past)
             out.append(p)
@@ -147,20 +160,20 @@ class Planner:
             return None
         return {"condition": best["state"], "temperature": best.get("attributes", {}).get("temperature")}
 
-    def _pick_forecast(self, now: datetime, rep_hour: int, evening: bool) -> dict | None:
-        """Best forecast entry for today at rep_hour (works for hourly, twice_daily, daily)."""
-        target = datetime.combine(now.date(), datetime.min.time(), now.tzinfo).replace(hour=rep_hour)
+    def _pick_forecast(self, target: datetime, dark: bool) -> dict | None:
+        """Best forecast entry for the target time (works for hourly, twice_daily, daily).
+        dark: evening / night, prefers the night entry of a twice_daily forecast."""
         best, best_score = None, None
         for f in self._forecast:
             try:
-                ft = datetime.fromisoformat(f["datetime"]).astimezone(now.tzinfo)
+                ft = datetime.fromisoformat(f["datetime"]).astimezone(target.tzinfo)
             except (KeyError, ValueError, TypeError):
                 continue
             score = abs((ft - target).total_seconds())
-            if "is_daytime" in f and f["is_daytime"] == evening:
-                score += 6 * 3600  # twice_daily: prefer day for morning/afternoon, night for evening
-            if ft.date() != now.date():
-                score += 24 * 3600  # daily: prefer today's entry
+            if "is_daytime" in f and f["is_daytime"] == dark:
+                score += 6 * 3600  # twice_daily: prefer day for morning/afternoon, night for evening/night
+            if ft.date() != target.date():
+                score += 24 * 3600  # daily: prefer the entry of that day
             if best_score is None or score < best_score:
                 best, best_score = f, score
         return best if best_score is not None and best_score < 30 * 3600 else None
