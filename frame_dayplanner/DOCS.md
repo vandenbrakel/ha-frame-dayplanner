@@ -201,7 +201,10 @@ events:
   | 10 – 5 | red | 8:10 – 8:15 |
   | last 5 | purple | 8:15 – 8:20 |
 
-  The colours blend smoothly. `clock_slot_gradient: false` uses the event's own colour.
+  The colours blend smoothly. A ring shorter than 20 minutes stretches the whole
+  scale over its length, so every ring starts green (a 10 minute ring: green,
+  yellow, orange, red, purple in 10 minutes). `clock_slot_gradient: false` uses the
+  event's own colour.
 * Timed events are also arcs on the **outer ring** (hour scale, `clock_event_arcs`)
   from 60 minutes before they start until they end; not while their countdown ring
   is on the clock, so nothing is drawn twice.

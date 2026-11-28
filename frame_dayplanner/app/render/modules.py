@@ -54,6 +54,15 @@ def _blend_hue(c1: str, c2: str, t: float):
 
 
 SOON_MINUTES = 60  # outer ring: only what happens within the upcoming hour
+FULL_SCALE = 20  # minutes: a ring at least this long starts green with the scale as is
+
+
+def ring_color(minutes_left: float, ring_minutes: float):
+    """Time-left colour on a ring of ring_minutes.  A shorter ring stretches the whole scale over
+    its length, so every ring starts green (10 minute ring: green, yellow, orange, red, purple)."""
+    if 0 < ring_minutes < FULL_SCALE:
+        minutes_left = minutes_left * FULL_SCALE / ring_minutes
+    return time_left_color(minutes_left)
 
 
 def time_left_color(minutes_left: float):
@@ -287,10 +296,10 @@ class ClockModule(Module):
 
     @staticmethod
     def _slot_color(slot, ctx, minutes_left: float):
-        """Colour of a slot with minutes_left until its end (the deadline)."""
+        """Colour of a countdown ring with minutes_left until its end (the deadline)."""
         if not ctx.cfg.clock_slot_gradient:
             return slot.color or ctx.theme["accent"]
-        return time_left_color(minutes_left)
+        return ring_color(minutes_left, (slot.end - slot.start).total_seconds() / 60)
 
     def _legend_row(self, draw, box, slot, ctx):
         x0, y0, x1, y1 = box

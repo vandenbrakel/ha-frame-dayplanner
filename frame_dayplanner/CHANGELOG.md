@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.2
+
+- Short countdown rings (under 20 minutes) always start green: the whole green, yellow, orange,
+  red, purple scale is stretched over the ring instead of starting at orange
+
 ## 0.15.1
 
 - Fix: unticking everything under Show (only on the clock) was stored as an empty value, which the

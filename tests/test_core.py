@@ -481,6 +481,20 @@ class SlotAndHiddenTests(unittest.TestCase):
         r, g, b = (v / 255 for v in time_left_color(15))
         self.assertGreater(colorsys.rgb_to_hls(r, g, b)[2], 0.5)
 
+    def test_short_rings_start_green(self):
+        from app.render.canvas import hex_to_rgb
+        from app.render.modules import TIME_LEFT, ring_color, time_left_color
+
+        green, orange, red, purple = (hex_to_rgb(c) for _m, c in TIME_LEFT)
+        for ring in (5, 10, 15):                       # whole scale stretched over the ring
+            self.assertEqual(ring_color(ring, ring), green, ring)
+            self.assertEqual(ring_color(ring * 12.5 / 20, ring), orange, ring)
+            self.assertEqual(ring_color(ring * 7.5 / 20, ring), red, ring)
+            self.assertEqual(ring_color(0.1, ring), purple, ring)
+        for ring in (20, 30, 60):                      # long rings: minutes as they are
+            for left in (25, 12.5, 7.5, 1):
+                self.assertEqual(ring_color(left, ring), time_left_color(left))
+
     def test_outer_ring_only_within_the_hour(self):
         from app.events import Event
         from app.render.modules import ClockModule
